@@ -33,6 +33,15 @@ const SLOW_API_MS = 45_000
 const STREAM_SAFETY_POLL_MS = 30_000
 const STREAM_RETRY_MS = 5_000
 
+interface RunStep {
+  tool: string
+  label: string
+  index: number
+  state: "done" | "active" | "failed" | "waiting"
+  at?: number
+  ms?: number
+}
+
 interface OpItem {
   id: string
   prompt: string
@@ -45,6 +54,15 @@ interface OpItem {
   // Never saved; it is only meaningful while the page is open.
   live?: string
   stepsDone?: number
+  runSteps?: RunStep[]
+}
+
+const mergeRunStep = (steps: RunStep[] | undefined, next: RunStep): RunStep[] => {
+  const list = [...(steps ?? [])]
+  const i = list.findIndex((s) => s.index === next.index)
+  if (i >= 0) list[i] = { ...list[i], ...next }
+  else list.push(next)
+  return list.sort((a, b) => a.index - b.index)
 }
 
 type Mode = "chat" | "task"
@@ -906,15 +924,54 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     source.addEventListener("step_start", (event) => {
       const data = parse(event)
       change({ live: text(data.label) || "Working…" })
+      if (typeof data.index === "number") {
+        const tool = text(data.tool, 60)
+        const prevSteps = items.find((entry) => entry.id === id)?.runSteps
+        // A rejected/timed-out approval never gets a step_end — the next real step_start retires its "waiting" row.
+        const settled = (prevSteps ?? []).map((s) =>
+          s.state === "waiting" && s.index !== data.index ? { ...s, state: "failed" as const } : s,
+        )
+        patch(id, {
+          runSteps: mergeRunStep(settled, {
+            tool,
+            label: text(data.label, 160),
+            index: data.index,
+            state: "active",
+            at: Date.now(),
+          }),
+        })
+      }
     })
     source.addEventListener("step_end", (event) => {
       const data = parse(event)
       const done = (items.find((entry) => entry.id === id)?.stepsDone ?? 0) + 1
       change({ stepsDone: done, live: data.ok === false ? `Step failed: ${text(data.error, 80) || text(data.label)}` : "" })
+      if (typeof data.index === "number") {
+        const prev = items.find((entry) => entry.id === id)?.runSteps?.find((s) => s.index === data.index)
+        patch(id, {
+          runSteps: mergeRunStep(items.find((entry) => entry.id === id)?.runSteps, {
+            tool: text(data.tool, 60) || prev?.tool || "",
+            label: text(data.label, 160) || prev?.label || "",
+            index: data.index,
+            state: data.ok === false ? "failed" : "done",
+            ms: prev?.at ? Date.now() - prev.at : undefined,
+          }),
+        })
+      }
     })
     source.addEventListener("approval", (event) => {
       const data = parse(event)
       if (typeof data.approval_token !== "string") return
+      const prev = items.find((entry) => entry.id === id)
+      const nextIndex = (prev?.runSteps ?? []).reduce((m, s) => Math.max(m, s.index), -1) + 1
+      patch(id, {
+        runSteps: mergeRunStep(prev?.runSteps, {
+          tool: text(data.tool, 60),
+          label: text(data.label, 160),
+          index: nextIndex,
+          state: "waiting",
+        }),
+      })
       change({
         status: "awaiting_approval",
         live: "",
@@ -1072,34 +1129,82 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
     if (new URLSearchParams(window.location.search).has("console")) open()
   })
 
+  const stepClass = (s: RunStep) => (s.state === "done" ? "done" : s.state === "failed" ? "fail" : "wait")
+  const stepTime = (s: RunStep) =>
+    s.ms !== undefined ? `${(s.ms / 1000).toFixed(s.ms < 10000 ? 1 : 0)}s` : s.state === "active" ? "running" : "paused"
+
   const rows = () =>
-    [...items].reverse().map((item) => (
+    [...items].reverse().map((item) => {
+      const live = !FINAL.has(item.status)
+      const inlineApproval = live && item.status === "awaiting_approval" && !!item.runSteps?.some((s) => s.state === "waiting")
+      return (
       <article key={item.id} class={FINAL.has(item.status) ? "cp-row" : "cp-row is-live"}>
         <div>
-          <div class="cp-prompt">{item.prompt}</div>
-          <div class="cp-meta">
-            <time class="op-time" datetime={new Date(item.ts).toISOString()}>
-              {stamp(item.ts)}
-            </time>
-          </div>
-          {item.live && !FINAL.has(item.status) ? (
-            <div class="cp-live" role="status" aria-live="polite">
-              <i />
-              <span>{item.live}</span>
-            </div>
-          ) : null}
-          {!FINAL.has(item.status) ? (
-            <div class="cp-run" role="progressbar" aria-label="Steps finished" aria-valuemin={0} aria-valuemax={12} aria-valuenow={item.stepsDone ?? 0}>
-              <div class="cp-track" aria-hidden="true">
+          {live ? (
+            <div class="run-trace cp-trace">
+              <div class="rt-head">
+                <code class="rt-id">{item.id.slice(0, 8)}</code>
+                <span class="rt-goal" title={item.prompt}>{item.prompt}</span>
+                <span class="rt-state">
+                  <i />
+                  {LABELS[item.status] || item.status}
+                </span>
+              </div>
+              <ol class="rt-steps">
+                {(item.runSteps ?? []).map((s) => (
+                  <li key={s.index} class={stepClass(s)}>
+                    <i />
+                    <code>{s.tool || "…"}</code>
+                    <span>{s.label || s.tool}</span>
+                    {s.state === "waiting" && item.approval ? (
+                      <div class="rt-actions">
+                        <u class={item.approvalPending ? "off" : ""} mix={on("click", () => approveOp(item, false))}>Reject</u>
+                        <b class={item.approvalPending ? "off" : ""} mix={on("click", () => approveOp(item, true))}>Approve</b>
+                      </div>
+                    ) : (
+                      <em>{stepTime(s)}</em>
+                    )}
+                  </li>
+                ))}
+                {item.live === "Thinking…" ? (
+                  <li class="wait">
+                    <i />
+                    <code>thinking</code>
+                    <span>choosing the next step</span>
+                    <em>…</em>
+                  </li>
+                ) : null}
+                {!item.runSteps?.length ? (
+                  <li class="wait">
+                    <i />
+                    <code>queued</code>
+                    <span>waiting for the first step</span>
+                    <em>…</em>
+                  </li>
+                ) : null}
+              </ol>
+              <div class="rt-log">
+                <span>›</span>
+                {item.live || (item.status === "awaiting_approval" ? "paused — waiting for your approval" : "working…")} ·{" "}
+                {item.stepsDone ?? 0} of 12 done
+                <s />
+              </div>
+              <div class="rt-track" role="progressbar" aria-label="Steps finished" aria-valuemin={0} aria-valuemax={12} aria-valuenow={item.stepsDone ?? 0}>
                 {Array.from({ length: 12 }, (_, i) => (
                   <b key={i} class={i < (item.stepsDone ?? 0) ? "on" : i === (item.stepsDone ?? 0) && item.status !== "awaiting_approval" ? "now" : i === (item.stepsDone ?? 0) ? "wait" : ""} />
                 ))}
               </div>
-              <span class="cp-count">
-                {item.stepsDone ?? 0} {(item.stepsDone ?? 0) === 1 ? "step" : "steps"} done · up to 12
-              </span>
             </div>
-          ) : null}
+          ) : (
+            <>
+              <div class="cp-prompt">{item.prompt}</div>
+              <div class="cp-meta">
+                <time class="op-time" datetime={new Date(item.ts).toISOString()}>
+                  {stamp(item.ts)}
+                </time>
+              </div>
+            </>
+          )}
           {item.note ? <div class="cp-note">{item.note}</div> : null}
         </div>
         <div class="cp-side">
@@ -1118,7 +1223,7 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
               Cancel
             </button>
           ) : null}
-          {item.status === "awaiting_approval" && item.approval ? (
+          {item.status === "awaiting_approval" && item.approval && !inlineApproval ? (
             <>
               <span class="cp-approval-label">
                 {item.approval.label || item.approval.tool || "An action needs your approval"}
@@ -1143,7 +1248,8 @@ export const Console = clientEntry(import.meta.url, function Console(handle: Han
           ) : null}
         </div>
       </article>
-    ))
+      )
+    })
 
   const previewView = (data: PreviewData) => {
     const incomplete = data.incomplete || !data.complete || !data.agent_plan

@@ -95,7 +95,12 @@ html{overflow-x:clip}
 .rt-steps .wait i{background:#fff;border-color:#fff;animation:rt-pulse 1.6s ease-in-out infinite}
 .rt-steps .wait code{color:#fff}
 .rt-steps .todo,.rt-steps .todo code{color:var(--faint)}
+.rt-steps .fail i{background:#ff7b72;border-color:#ff7b72;box-shadow:0 0 12px rgba(255,123,114,.5)}
+.rt-steps .fail code{color:#ff7b72}
+.rt-steps .fail span{color:var(--muted)}
 .rt-actions{display:flex;align-items:center;gap:8px;font:500 12.5px var(--sans)}
+.rt-actions u,.rt-actions b{cursor:pointer}
+.rt-actions .off{opacity:.4;pointer-events:none}
 .rt-actions u{text-decoration:none;color:var(--ink);border:1px solid var(--rule);padding:6px 13px;border-radius:999px}
 .rt-actions b{color:#06100a;background:var(--accent);padding:6px 14px;border-radius:999px;box-shadow:0 0 18px rgba(127,238,100,.45)}
 .rt-log{margin:6px 22px 0;padding:11px 14px;font:400 12.5px var(--mono);color:var(--muted);background:#050b07;border:1px solid var(--border);border-radius:10px;display:flex;align-items:center;gap:10px}
@@ -112,6 +117,13 @@ html{overflow-x:clip}
 @keyframes cp-sweep{from{background-position:200% 0}to{background-position:-200% 0}}
 @media (max-width:1100px){.glyph{display:none}}
 @media (max-width:640px){.rt-steps li{grid-template-columns:18px 1fr auto}.rt-steps li span{display:none}.rt-id{display:none}.rt-state{font-size:11px}}
+
+/* Console run rows reuse the run-trace card; fill the row width and tighten spacing. */
+.cp .cp-trace{flex:none;max-width:none;width:100%;margin-top:8px}
+.cp .cp-trace .rt-head{padding:12px 16px}
+.cp .cp-trace .rt-steps li{padding:9px 16px;font-size:13.5px}
+.cp .cp-trace .rt-log{margin:4px 16px 0;padding:9px 12px}
+.cp .cp-trace .rt-track{padding:12px 16px 16px}
 @media (prefers-reduced-motion:reduce){.rt-steps li{opacity:1;animation:none}.glyph,.rt-log s,.rt-state i,.rt-steps .wait i{animation:none}}
 
 /* ---- Light band: the page turns light as you scroll, like the reference ---- */
