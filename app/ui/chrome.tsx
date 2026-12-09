@@ -52,22 +52,6 @@ function StatusFrame(handle: Handle<{ name: string }>) {
   )
 }
 
-function DefaultRail() {
-  return () => (
-    <>
-      <p class="rail-title">
-        Agentic
-        <br />
-        infrastructure <span class="dim">for Discord.</span>
-      </p>
-      <p class="rail-text">Agents plan it, workflows run it, your bot does it.</p>
-      <a class="rail-link" href={CONSOLE_PATH} {...CONSOLE}>
-        Open Console <span aria-hidden="true">↗</span>
-      </a>
-    </>
-  )
-}
-
 export interface LayoutProps {
   children?: RemixNode
   /** Replaces the default text in the left rail (the home page uses this for its headline). */
@@ -89,7 +73,7 @@ export function Layout(handle: Handle<LayoutProps>) {
                 Controller
               </a>
             </div>
-            <div class="rail-main">{rail ?? <DefaultRail />}</div>
+            <div class="rail-main">{rail}</div>
             <div class="rail-foot">
               <StatusFrame name="status-rail" />
               <FootLinks />
