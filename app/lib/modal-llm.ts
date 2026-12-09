@@ -6,12 +6,18 @@
 // MODAL_LLM_URL        — the agent model, temperature 0.7
 // MODAL_LLM_JSON_MODE  — "off" disables response_format json_object (escape
 //                        hatch for llama-server builds that reject it)
+// MODEL=gemini         — optional: route model calls to app/lib/gemini-llm.ts
+//                        instead (temporary backend while Modal is unavailable)
 
+import { geminiEnabled, geminiGenerateJson } from "./gemini-llm.ts"
+
+const provider = () => (process.env.MODEL ?? "modal").toLowerCase()
 const endpoint = () => (process.env.MODAL_LLM_URL ?? "").replace(/\/+$/, "")
 const timeoutMs = () => Number(process.env.MODAL_LLM_TIMEOUT_MS ?? 300_000)
 const jsonMode = () => process.env.MODAL_LLM_JSON_MODE !== "off"
 
 export function modalLlmEnabled() {
+  if (provider() === "gemini") return geminiEnabled()
   return !!endpoint()
 }
 
@@ -49,5 +55,6 @@ async function chatCompletion(
 }
 
 export async function modalGenerateJson<T>(prompt: string, system: string): Promise<T> {
+  if (provider() === "gemini" && geminiEnabled()) return geminiGenerateJson<T>(prompt, system)
   return (await chatCompletion(endpoint(), prompt, system, 0.7)) as T
 }
