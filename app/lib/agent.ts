@@ -60,6 +60,7 @@ const TURN_PARSE_ATTEMPTS = 3;
 export type AgentTurn =
   | { type: "tool"; call: AgentToolCall; todos?: AgentTodos; scratchpad?: string }
   | { type: "tools"; calls: AgentToolCall[]; todos?: AgentTodos; scratchpad?: string }
+  | { type: "delegate"; instruction: string; todos?: AgentTodos; scratchpad?: string }
   | { type: "final"; answer: string; todos?: AgentTodos; scratchpad?: string };
 
 const agentPlanSystem = (guide: string) => `You are Controller, a multi-turn Discord server agent.
@@ -170,7 +171,7 @@ function parseScratchpad(input: unknown): string | undefined {
 
 export function parseAgentTurn(input: unknown): AgentTurn | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  const value = input as { type?: unknown; call?: unknown; answer?: unknown; todos?: unknown; scratchpad?: unknown };
+  const value = input as { type?: unknown; call?: unknown; answer?: unknown; instruction?: unknown; todos?: unknown; scratchpad?: unknown };
   const memory = { todos: parseTodoList(value.todos), scratchpad: parseScratchpad(value.scratchpad) };
   if (value.type === "tool") {
     const call = parseAgentToolCall(value.call);
@@ -182,6 +183,9 @@ export function parseAgentTurn(input: unknown): AgentTurn | null {
     const calls = raw.map(parseAgentToolCall);
     if (calls.some((entry) => !entry)) return null;
     return { type: "tools", calls: calls as AgentToolCall[], ...memory };
+  }
+  if (value.type === "delegate" && typeof value.instruction === "string" && value.instruction.trim()) {
+    return { type: "delegate", instruction: value.instruction.trim().slice(0, 1000), ...memory };
   }
   if (value.type === "final" && typeof value.answer === "string" && value.answer.trim()) {
     return { type: "final", answer: value.answer.trim(), ...memory };
@@ -270,7 +274,7 @@ export async function generateAgentPlan(
     return { ...search, route: "fastlane", intent: intent.label, intentConfidence: intent.confidence, gateScore };
   }
   const request = JSON.stringify({ prompt });
-  let system = agentPlanSystem(agentToolGuide({ composio: opts?.apps !== undefined })) + PLAN_NOTE(opts?.plan) + APPS_NOTE(opts?.apps);
+  let system = agentPlanSystem(agentToolGuide({ composio: opts?.apps !== undefined, plan: opts?.plan })) + PLAN_NOTE(opts?.plan) + APPS_NOTE(opts?.apps);
   if (opts?.discordConnected === false) system += NO_DISCORD_NOTE;
   const meta = { intent: intent.label, intentConfidence: intent.confidence, gateScore };
   const modelResult = await generateValidated(request, system, parseAgentPlan);
@@ -293,9 +297,13 @@ export async function generateAgentPlan(
 
 // One agent turn in a single call: the model chooses the next tool or the
 // final answer and writes it in the same JSON object.
+// Advertised only on full-access plans — the runner enforces the same gate
+// (plus helper quota) when a "delegate" turn actually arrives.
+const DELEGATE_NOTE = `\n\nDelegation: for a chunky research job — comparing several sources, gathering facts across many searches — you may hand it to a helper agent instead of spending your own turns: {"type":"delegate","instruction":string} where instruction is a self-contained brief (what to find, what to return). The helper has research and sandbox tools (search, reads, exec, browse — never writes) and its summary comes back as this step's result. Use it sparingly — only when the job would otherwise take 4 or more of your turns.`;
+
 export async function generateAgentTurn(
   messages: AgentMessage[],
-  opts?: { plan?: "free" | "full"; apps?: AgentApps; memory?: AgentMemory },
+  opts?: { plan?: "free" | "full"; apps?: AgentApps; memory?: AgentMemory; delegate?: boolean },
 ): Promise<AgentTurn> {
   const prompt = JSON.stringify({
     conversation: messages,
@@ -304,7 +312,8 @@ export async function generateAgentTurn(
       scratchpad: opts?.memory?.scratchpad ?? "",
     },
   });
-  let system = agentTurnSystem(agentToolGuide({ composio: opts?.apps !== undefined })) + PLAN_NOTE(opts?.plan) + APPS_NOTE(opts?.apps);
+  let system = agentTurnSystem(agentToolGuide({ composio: opts?.apps !== undefined, plan: opts?.plan })) + PLAN_NOTE(opts?.plan) + APPS_NOTE(opts?.apps);
+  if (opts?.delegate) system += DELEGATE_NOTE;
 
   if (!modalLlmEnabled()) throw new Error("MODAL_LLM_URL is not configured");
   // The endpoint intermittently emits valid JSON in a shape parseAgentTurn rejects.

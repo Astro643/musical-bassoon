@@ -18,16 +18,15 @@ import { registerRunBridge, unregisterRunBridge } from "./run-bridge.ts"
 import { emitRunEvent } from "./run-events.ts"
 import { appsForPlanning } from "./composio-config.ts"
 import {
+  isHelperTool,
   isSubagentTool,
   SUBAGENT_DAILY_LIMIT,
-  SUBAGENT_MAX_CALLS,
   SUBAGENT_MAX_PER_RUN,
   SUBAGENT_MAX_TURNS,
-  SUBAGENT_MIN_STEPS,
-  subagentBrief,
   subagentDailyKey,
-  subagentLabel,
+  subagentDelegateBrief,
 } from "./subagent.ts"
+import { llmBackend } from "./modal-llm.ts"
 import { kvGet, kvSet } from "./store.ts"
 import { compactMessages } from "./compact.ts"
 import { critiqueRun, MAX_CRITIC_RETRIES } from "./verify.ts"
@@ -365,9 +364,9 @@ async function runAgent(runId: string) {
     await saveRunState(runId, state)
   }
 
-  // Subagent ("helper") support — see subagent.ts. Helpers are chosen by the runner, never the model:
-  // a run of consecutive read-only research calls in the queue can be handed to a nested agent loop
-  // that consolidates them into one summary. Full-access runs only, capped per run and per day.
+  // Subagent ("helper") support — see subagent.ts. Helpers are chosen by the MODEL only: a
+  // "delegate" turn hands a self-contained research brief to a nested read-only loop. The runner
+  // never auto-delegates; read-only clusters always run as parallel batches instead.
   const subagentQuota = async (): Promise<boolean> => {
     if (!fullAccess()) return false
     if ((state.subagentsUsed ?? 0) >= SUBAGENT_MAX_PER_RUN) return false
@@ -378,46 +377,13 @@ async function runAgent(runId: string) {
     return true
   }
 
-  // Hands a cluster of read-only calls to a helper when quota allows; returns true when the
-  // cluster was handled (helper ran, or it failed and the cluster ran as a plain batch).
-  // Returns false when the cluster is too small or the quota is spent — caller batches it.
-  const delegateCluster = async (cluster: AgentToolCall[]): Promise<boolean> => {
-    if (cluster.length < SUBAGENT_MIN_STEPS || !(await subagentQuota())) return false
-    state.subagentsUsed = (state.subagentsUsed ?? 0) + 1
-    const helper: AgentToolCall = {
-      // Pseudo-tool: records the helper job in state/messages; it is never passed to executeAgentTool.
-      tool: "agent_subagent" as AgentToolCall["tool"],
-      label: subagentLabel(cluster),
-      arguments: { task: subagentBrief(plan.prompt, cluster) },
-    }
-    state.current = { call: helper, phase: "running" }
-    await saveRunState(runId, state)
-    const helperIndex = state.steps.length
-    emitRunEvent(runId, { type: "step_start", tool: helper.tool, label: helper.label, index: helperIndex })
-    const result = await runSubagent(cluster)
-    emitRunEvent(runId, stepEnd(helper, { ok: result.ok, output: result.output }, helperIndex))
-    if (result.tainted) state.tainted = true
-    state.current = undefined
-    pushToolExchange(state, helper, { ok: result.ok, output: result.output })
-    if (!result.ok && !result.cancelled && !(await isCancelled(runId))) {
-      // The subagent could not deliver — run the cluster as a plain batch so the work still
-      // happens. Delegation can never lose the calls it was given.
-      state.current = { calls: cluster, phase: "chosen" }
-      await saveRunState(runId, state)
-      await runBatch(cluster)
-    }
-    refreshMemory(helper, { ok: result.ok, output: result.output })
-    await saveRunState(runId, state)
-    return true
-  }
-
   // One helper job: its own message context and turn loop, restricted to read-only tools (which can
   // never need approval), returning a findings summary. Any failure degrades to ok:false and the
-  // caller falls back to the plain batch — delegation can never lose the work.
-  const runSubagent = async (
-    calls: AgentToolCall[],
+  // caller falls back or reports it — delegation can never lose the work.
+  const runSubagentJob = async (
+    brief: string,
   ): Promise<{ ok: boolean; output: string; tainted: boolean; cancelled?: boolean }> => {
-    const inner: AgentState = { messages: [{ role: "user", content: subagentBrief(plan.prompt, calls) }], steps: [], queue: [] }
+    const inner: AgentState = { messages: [{ role: "user", content: brief }], steps: [], queue: [] }
     let tainted = false
     for (let turn = 0; turn < SUBAGENT_MAX_TURNS; turn++) {
       if (await isCancelled(runId)) return { ok: false, output: "Cancelled by the user.", tainted, cancelled: true }
@@ -434,10 +400,24 @@ async function runAgent(runId: string) {
       if (agentTurn.type === "final") {
         return { ok: true, output: agentTurn.answer.slice(0, 4000), tainted }
       }
+      if (agentTurn.type === "delegate") {
+        // Depth 1: helpers cannot spawn helpers. Refuse in-band so the message
+        // history keeps its assistant→tool shape and the helper continues.
+        pushToolExchange(inner, {
+          tool: "agent_subagent" as AgentToolCall["tool"],
+          label: "Subagent",
+          arguments: {},
+        }, {
+          ok: false,
+          output: "Subagents cannot spawn other subagents — do the lookups yourself.",
+        })
+        continue
+      }
       const wanted = agentTurn.type === "tools" ? agentTurn.calls : [agentTurn.call]
-      // Subagents may only read: anything else is refused in-band (recorded like a failed call, so the
-      // message history stays in the assistant→tool shape the model was trained on) and it continues.
-      const allowed = wanted.filter((entry) => isSubagentTool(entry.tool))
+      // Helpers may read and use the sandbox, but never write: anything else is
+      // refused in-band (recorded like a failed call, so the message history
+      // stays in the assistant→tool shape the model was trained on) and it continues.
+      const allowed = wanted.filter((entry) => isHelperTool(entry.tool))
       if (allowed.length) {
         const results = await Promise.all(allowed.map((entry) => execute(entry)))
         allowed.forEach((entry, index) => {
@@ -446,10 +426,10 @@ async function runAgent(runId: string) {
         })
       }
       for (const entry of wanted) {
-        if (!isSubagentTool(entry.tool)) {
+        if (!isHelperTool(entry.tool)) {
           pushToolExchange(inner, entry, {
             ok: false,
-            output: "Subagents can only use read-only research tools — this call was refused.",
+            output: "Subagents can only research and inspect (no writes or sends) — this call was refused.",
           })
         }
       }
@@ -500,11 +480,11 @@ async function runAgent(runId: string) {
       }
 
       let call = state.queue.shift() ?? null
-      // Auto-parallel / subagent: preview-plan steps are fully specified upfront and cannot see each
-      // other's results, so consecutive read-only calls that need no approval commute. A big enough
-      // cluster on a full-access run goes to a helper (subagent.ts) that consolidates it into one
-      // summary; anything smaller — or a run without helper quota — stays a plain parallel batch.
-      // Unsafe calls stop the cluster and fall through to the sequential path.
+      // Auto-parallel: preview-plan steps are fully specified upfront and cannot see each
+      // other's results, so consecutive read-only calls that need no approval commute as a
+      // parallel batch (at most MAX_PARALLEL_CALLS at a time; the rest requeue). Unsafe calls
+      // stop the cluster and fall through to the sequential path. Subagents are never chosen
+      // here — only a model "delegate" turn can spawn one.
       if (
         call &&
         isSubagentTool(call.tool) &&
@@ -512,25 +492,20 @@ async function runAgent(runId: string) {
       ) {
         const cluster = [call]
         while (
-          cluster.length < SUBAGENT_MAX_CALLS &&
+          cluster.length < MAX_PARALLEL_CALLS &&
           state.queue.length &&
           isSubagentTool(state.queue[0].tool) &&
           !requiresApproval(state.queue[0].tool, state.queue[0].arguments, approvalContext())
         ) {
           cluster.push(state.queue.shift() as AgentToolCall)
         }
-        if (await delegateCluster(cluster)) continue
-        const batch = cluster.slice(0, MAX_PARALLEL_CALLS)
-        if (cluster.length > MAX_PARALLEL_CALLS) {
-          state.queue.unshift(...cluster.slice(MAX_PARALLEL_CALLS))
-        }
-        if (batch.length > 1) {
-          state.current = { calls: batch, phase: "chosen" }
+        if (cluster.length > 1) {
+          state.current = { calls: cluster, phase: "chosen" }
           await saveRunState(runId, state)
-          await runBatch(batch)
+          await runBatch(cluster)
           continue
         }
-        call = batch[0]
+        call = cluster[0]
       }
       if (!call) {
         // A self-contained plan (e.g. written on-device) can carry its own closing answer. Use it only when
@@ -555,6 +530,7 @@ async function runAgent(runId: string) {
             plan: fullAccess() ? "full" : "free",
             apps,
             memory: { todos: state.todos ?? null, scratchpad: state.scratchpad ?? "" },
+            delegate: fullAccess(),
           })
         } catch (error) {
           // The model is the only thing that can say *why* a run ended well — but when every step
@@ -566,25 +542,51 @@ async function runAgent(runId: string) {
           break
         }
         applyTurnMemory(state, turn)
+        if (turn.type === "delegate") {
+          // Model-initiated helper: the model chose it, the run is full-access
+          // (trial/operator), and helper quota remains — those are the three
+          // gates. A refused or failed helper is reported in-band so the model
+          // can just do the work itself.
+          const helper: AgentToolCall = {
+            tool: "agent_subagent" as AgentToolCall["tool"],
+            label: `Subagent: ${turn.instruction.slice(0, 80)}`,
+            arguments: { task: subagentDelegateBrief(plan.prompt, turn.instruction) },
+          }
+          if (fullAccess() && (await subagentQuota())) {
+            state.subagentsUsed = (state.subagentsUsed ?? 0) + 1
+            state.current = { call: helper, phase: "running" }
+            await saveRunState(runId, state)
+            const helperIndex = state.steps.length
+            emitRunEvent(runId, { type: "step_start", tool: helper.tool, label: helper.label, index: helperIndex })
+            const result = await runSubagentJob(helper.arguments.task as string)
+            emitRunEvent(runId, stepEnd(helper, { ok: result.ok, output: result.output }, helperIndex))
+            if (result.tainted) state.tainted = true
+            state.current = undefined
+            pushToolExchange(state, helper, { ok: result.ok, output: result.output })
+            refreshMemory(helper, { ok: result.ok, output: result.output })
+            await saveRunState(runId, state)
+          } else {
+            pushToolExchange(state, helper, {
+              ok: false,
+              output: "Subagents are not available for this run (full-access plan and helper quota required). Do the research yourself with the read-only tools.",
+            })
+            await saveRunState(runId, state)
+          }
+          continue
+        }
         if (turn.type === "final") {
-          // The critic checks the draft answer against what was asked and done — but only when the
-          // run looks unfinished (a failed step, or todos still remaining/blocked). A clean run
-          // skips the extra model call entirely; that's the common case and the biggest per-run
-          // call saving. When it does run, a "gap" sends the run back to work (bounded); anything
-          // else — pass, or the critic itself failing — lets it finish with the draft answer.
-          const looksUnfinished =
-            state.steps.some((step) => !step.ok) ||
-            (state.todos?.remaining.length ?? 0) > 0 ||
-            (state.todos?.blocked.length ?? 0) > 0
-          const verdict = looksUnfinished
-            ? await critiqueRun({
-                request: plan.prompt,
-                summary: plan.summary,
-                todos: state.todos ?? null,
-                steps: state.steps,
-                answer: turn.answer,
-              })
-            : null
+          // The critic checks the draft answer against what was asked and done. It runs on every
+          // final — clean runs included — because the "unclear" verdict exists precisely for runs
+          // that look finished but guessed at an ambiguous request. A "gap" sends the run back to
+          // work (bounded retries); "pass"/"unclear"/critic failure all let it finish with the
+          // (possibly tightened) answer.
+          const verdict = await critiqueRun({
+            request: plan.prompt,
+            summary: plan.summary,
+            todos: state.todos ?? null,
+            steps: state.steps,
+            answer: turn.answer,
+          })
           if (
             verdict?.verdict === "gap" &&
             verdict.missing.length > 0 &&
@@ -615,15 +617,11 @@ async function runAgent(runId: string) {
               !requiresApproval(entry.tool, entry.arguments, approvalContext()),
           )
           if (parallel) {
-            // A turn that asks for a burst of read-only lookups is the same shape as a plan-step
-            // cluster: hand it to a subagent when the run has helper quota, else batch it.
-            const cluster = calls.slice(0, SUBAGENT_MAX_CALLS)
-            const rest = calls.slice(SUBAGENT_MAX_CALLS)
-            if (rest.length) state.queue.unshift(...rest)
-            if (await delegateCluster(cluster)) continue
-            state.current = { calls: cluster, phase: "chosen" }
+            // Read-only bursts always run as one parallel batch — subagents are
+            // only ever spawned by an explicit model "delegate" turn.
+            state.current = { calls, phase: "chosen" }
             await saveRunState(runId, state)
-            await runBatch(cluster)
+            await runBatch(calls)
             continue
           }
           call = calls[0]
@@ -679,7 +677,7 @@ async function runAgent(runId: string) {
           summary: plan.summary,
           steps: state.steps,
           answer: state.answer || null,
-          backend: "modal",
+          backend: llmBackend(),
           route: plan.route ?? null,
           intent: plan.intent ?? null,
           intentConfidence: plan.intentConfidence ?? null,

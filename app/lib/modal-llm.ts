@@ -21,6 +21,12 @@ export function modalLlmEnabled() {
   return !!endpoint()
 }
 
+// Which backend served model calls — recorded on trajectory logs so runs can
+// be filtered by provider when harvesting fine-tuning data.
+export function llmBackend() {
+  return provider()
+}
+
 async function chatCompletion(
   url: string,
   prompt: string,

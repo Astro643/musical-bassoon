@@ -1,16 +1,14 @@
-// Subagent ("helper") support. The fine-tuned model was never trained to spawn anything, so helpers are
-// chosen by the RUNNER, not the model: when a run's queue holds a run of consecutive read-only research
-// calls, a Trial/operator run can hand the whole cluster to a nested agent loop instead of firing the
-// calls as one batch. The helper gets its own context, may add follow-up reads inside a small turn
-// budget, and returns a short findings summary — so the parent spends fewer turns and less context on
-// bulky research.
+// Subagent ("helper") support. Helpers are chosen by the MODEL, never the runner: a "delegate"
+// turn hands a self-contained research brief to a nested agent loop. The helper gets its own
+// context, may add follow-up reads inside a small turn budget, and returns a short findings
+// summary — so the parent spends fewer turns and less context on bulky research.
 //
 // Restrictions (the "Trial gets a restricted version" part):
-// - Only full-access runs (Trial or the operator key) ever spawn; Free runs keep the plain batch path.
+// - Only full-access runs (Trial or the operator key) ever spawn; Free runs get a refusal.
 // - Helpers only ever call PARALLEL_SAFE_TOOLS — pure reads, so no approval can ever be needed inside.
 // - Per-run cap and per-day cap, a small turn budget, and depth 1: a helper's loop cannot spawn helpers.
-// - If the helper cannot produce a summary (model error, turn budget exhausted), the caller falls back
-//   to executing the cluster as a normal parallel batch — delegation can never lose work.
+// - If the helper cannot produce a summary (model error, turn budget exhausted), the caller reports
+//   the failure in-band and the parent continues with its own tools.
 
 import { PARALLEL_SAFE_TOOLS } from "./tool-rules.ts";
 import type { AgentToolCall } from "./agent-tools.ts";
@@ -19,6 +17,17 @@ export const SUBAGENT_TOOLS = PARALLEL_SAFE_TOOLS;
 
 export function isSubagentTool(tool: string): boolean {
   return SUBAGENT_TOOLS.has(tool);
+}
+
+// What a helper may actually call: the read-only research set plus the sandbox
+// tools. sandbox_exec runs in the run's isolated Modal sandbox (no secrets, no
+// Discord writes possible) and sandbox_browse only reads pages — neither can
+// change anything outside the run, so no approval is needed inside a helper.
+// Writes, sends, deletes, http_request and composio_execute stay parent-only.
+export const HELPER_TOOLS = new Set([...PARALLEL_SAFE_TOOLS, "sandbox_exec", "sandbox_browse"]);
+
+export function isHelperTool(tool: string): boolean {
+  return HELPER_TOOLS.has(tool);
 }
 
 const envInt = (name: string, fallback: number) => {
@@ -53,6 +62,22 @@ export function subagentBrief(planPrompt: string, calls: AgentToolCall[]): strin
     "",
     "Rules: only read-only tools — discord_get_guild, discord_list_channels, discord_list_roles, discord_list_members, discord_read_messages, sandbox_web_search. Never change anything. If a lookup's result suggests an obvious follow-up read that answers the goal better, you may make up to a few extra reads.",
     'When done, finish with {"type":"final","answer": ...} — a concise summary of the findings (names, IDs, key facts the main agent needs), under 1200 characters. No prose outside the JSON.',
+  ].join("\n");
+}
+
+// Same helper contract as subagentBrief, but the job comes from the model's own
+// "delegate" turn instead of a runner-picked call cluster:
+// the instruction is a self-contained research brief, not pre-resolved calls.
+export function subagentDelegateBrief(planPrompt: string, instruction: string): string {
+  return [
+    "You are a subagent inside a Controller run. The main agent handed you one research job.",
+    "",
+    `Overall goal: ${planPrompt}`,
+    "",
+    `Job: ${instruction}`,
+    "",
+    "Rules: research and inspection tools only — discord_get_guild, discord_list_channels, discord_list_roles, discord_list_members, discord_read_messages, sandbox_web_search, sandbox_exec, sandbox_browse. Never send, edit, delete or change anything (no discord writes, no http_request, no composio_execute). Run the lookups the job needs, then finish.",
+    'When done, finish with {"type":"final","answer": ...} — a concise summary of the findings the main agent needs (names, IDs, key facts), under 1200 characters. No prose outside the JSON.',
   ].join("\n");
 }
 

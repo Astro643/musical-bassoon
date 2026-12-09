@@ -23,7 +23,7 @@ export interface CriticInput {
 }
 
 export interface CriticVerdict {
-  verdict: "pass" | "gap";
+  verdict: "pass" | "gap" | "unclear";
   missing: string[];
   // The critic may tighten the wording of the final answer; empty means keep the original.
   answer?: string;
@@ -34,15 +34,16 @@ const CRITIC_SYSTEM = `You are the reviewer for an automated Discord-server agen
 Decide whether the request was actually fulfilled:
 - "pass" when the steps done match what was asked, or when the answer honestly explains why something could not be done (rejected approval, missing permissions, tool failure).
 - "gap" when requested work was skipped, left in "remaining" without explanation, or the answer claims something the steps do not show.
+- "unclear" when the request itself was ambiguous or under-specified and the draft answer guesses instead of asking — e.g. the user said "compare them" without naming what, or the agent picked targets the user never mentioned. Only use this when a clarifying question would clearly serve the user better than the guess.
 
-Return exactly one JSON object: {"verdict":"pass"|"gap","missing":[string],"answer":string}
+Return exactly one JSON object: {"verdict":"pass"|"gap"|"unclear","missing":[string],"answer":string}
 - missing: short phrases naming each unfulfilled part (empty when passing).
 - answer: the final user-facing answer. Keep the draft's wording unless it overclaims; you may tighten it, never invent new claims.`;
 
 export function parseCriticVerdict(input: unknown): CriticVerdict | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const value = input as { verdict?: unknown; missing?: unknown; answer?: unknown };
-  if (value.verdict !== "pass" && value.verdict !== "gap") return null;
+  if (value.verdict !== "pass" && value.verdict !== "gap" && value.verdict !== "unclear") return null;
   const missing = Array.isArray(value.missing)
     ? value.missing.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((s) => s.trim().slice(0, 200)).slice(0, 10)
     : [];
