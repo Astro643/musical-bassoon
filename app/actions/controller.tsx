@@ -652,7 +652,9 @@ export default createController(routes, {
       console.info(`[settings] app connect start: ${app} (user ${user.id})`)
       try {
         const base = (process.env.BETTER_AUTH_URL ?? new URL(context.request.url).origin).replace(/\/+$/, "")
-        const target = await (await import("../lib/composio.ts")).startConnection(user.id, app, `${base}/settings#apps`, accountPlan(user))
+        // No #fragment in the callback: Composio appends ?status=... and a fragment would
+        // swallow it into the hash, so the "App connected" notice would never show.
+        const target = await (await import("../lib/composio.ts")).startConnection(user.id, app, `${base}/settings?apps=1`, accountPlan(user))
         console.info(`[settings] app connect redirect: ${app} -> ${new URL(target).host}`)
         return redirect(target, 303)
       } catch (error) {

@@ -232,6 +232,22 @@ not query the database because Prisma Postgres bills per query).
   The in-memory `SandboxGate` (`lib/sandbox-gate.ts`) remains for tests.
 
 ## Future work (noted, not built)
+- Per-run capability toggles: at the plan-preview step let the user switch tool groups off
+  (web search/research, sandbox_browse, sandbox_exec, discord_*, composio_*, http_request).
+  Defaults all on; runner refuses disallowed tools in-band AND agentToolGuide subtracts them
+  from the prompt (same pattern as plan filtering); HELPER_TOOLS intersects the run's set.
+  Compose with plan scope — a run can only narrow, never widen. Filter fastlane plan steps at
+  preview so disallowed tools never reach the queue.
+- File attachments: user attaches files at preview/run; v1 = upload into the run's Modal
+  sandbox (e.g. /uploads/) so sandbox_exec/browse can read them — no new storage infra, files
+  die with the box. Scope: Trial first (Free exec is egress-locked anyway), text formats only,
+  ~5MB cap, contents count as tainted/untrusted like web pages. Needs: upload endpoint +
+  temp storage before sandbox exists (preview precedes box creation — decide lifecycle),
+  manifest injected into the prompt ("files: x.csv at /uploads/x.csv"), UI attach control.
+  Pairs with capability toggles (uploads pointless if exec/browse are off).
+- Sandbox tools possibly Trial-only (sandbox_exec/browse gated to full-access plans) — revisit
+  if Free egress/exec abuse or cost becomes a problem; today Free gets exec with a 30s cap and
+  registry-only egress.
 - Streaming the model's own tokens and live `sandbox_exec` output (today: step-level progress only). A durable feed (Postgres
   LISTEN/NOTIFY or Redis) would make streaming work across instances.
 - Composio: per-tool allow/deny lists per person, a per-day cap on app actions (today bounded by runs/day × 12 steps),
