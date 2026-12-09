@@ -204,3 +204,33 @@ body .cp-panel .cp-approval-label{background:rgba(255,255,255,.06);border:1px so
 .band::before{background:radial-gradient(ellipse 55% 90% at 85% 0,rgba(127,238,100,.16),transparent 70%)!important;background-image:radial-gradient(ellipse 55% 90% at 85% 0,rgba(127,238,100,.16),transparent 70%)!important;-webkit-mask:none;mask:none}
 .band .btn-primary{background:var(--btn);border-color:var(--btn);color:#06100a}
 @media (max-width:620px){.cell{padding:24px}.band{border-radius:24px}}
+
+/* ---- Onboarding tour: keep the dimmed grey stage, reskin the box to the theme ---- */
+.ob-box{background:#070d09;border-right:1px solid var(--border)}
+.ob-box :focus-visible{outline-color:var(--accent)}
+.ob-brand::before{background:var(--accent)}
+.ob-count{color:var(--faint)}
+.ob-bar{background:var(--dark-line)}
+.ob-bar i{background:var(--accent);box-shadow:0 0 10px rgba(127,238,100,.5)}
+.ob-steps li{color:var(--faint)}
+.ob-steps li::before{border-color:var(--rule);color:var(--faint)}
+.ob-steps li[data-state="past"]{color:var(--ink-2)}
+.ob-steps li[data-state="past"]::before{border-color:var(--accent);color:var(--accent)}
+.ob-steps li[data-state="current"]{color:var(--ink)}
+.ob-steps li[data-state="current"]::before{background:var(--accent);border-color:var(--accent);color:#06100a;box-shadow:0 0 14px rgba(127,238,100,.55)}
+.ob-title{border-top-color:var(--dark-line);color:var(--ink)}
+.ob-text{color:var(--ink-2)}
+.ob-hint{color:var(--faint)}
+.ob-frame .ob-btn{color:var(--ink);border-color:var(--rule);border-radius:999px}
+.ob-frame .ob-btn:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.ob-frame .ob-btn-main{color:#06100a;background:var(--accent);border-color:var(--accent);box-shadow:0 0 18px rgba(127,238,100,.35)}
+.ob-frame .ob-btn-main:hover:not(:disabled){background:#fff;border-color:#fff;color:#06100a;box-shadow:none}
+.ob-link{color:var(--faint)}
+.ob-link:hover{color:var(--accent)}
+.ob-card .wl-steps li::before{background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent)}
+.ob-done{background:var(--accent);color:#06100a;box-shadow:0 0 24px rgba(127,238,100,.45)}
+.wl-option[data-result="right"]{background:var(--accent);border-color:var(--accent);color:#06100a}
+.wl-option[data-result="right"]::before{color:#06100a}
+.wl-option:hover{border-color:var(--accent)}
+.wl-panel-ask{border-color:var(--accent);box-shadow:4px 4px 0 var(--accent)}
+@media (max-width:860px){.ob-foot{background:#070d09;border-top-color:var(--dark-line)}}
