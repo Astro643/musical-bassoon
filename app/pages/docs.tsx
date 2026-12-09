@@ -15,6 +15,8 @@ const SECTIONS = [
   ["plans", "Plans"],
   ["statuses", "Request statuses"],
   ["how-it-runs", "How a request runs"],
+  ["connected-apps", "Connected apps"],
+  ["schedules", "Scheduled runs"],
   ["safety", "Safety"],
   ["support", "Support"],
 ] as const
@@ -62,13 +64,16 @@ export function DocsPage() {
         <h2 id="plans">Plans</h2>
         <ul>
           <li>
-            <b>Trial.</b> Full access for 30 days, including browser automation, a longer shell timeout and an open sandbox network. It can be claimed once per account. When it ends, your plan resets and you choose again.
+            <b>Trial.</b> Full access for 30 days: deep research, browser automation, the whole connected-apps catalogue, a
+            longer shell timeout and an open sandbox network. It can be claimed once per account. When it ends, your plan
+            resets and you choose again.
           </li>
           <li>
-            <b>Free.</b> The core tools: Discord actions, web search, HTTP requests and a shell in an isolated sandbox. Shell
+            <b>Free.</b> The core tools: Discord actions, web search, HTTP requests,
+            connected apps (Gmail, Google Calendar, Google Drive and Notion), and a shell in an isolated sandbox. Shell
             commands are limited to 30 seconds, and the sandbox can only reach package registries and code hosts (npm,
-            PyPI, GitHub, Debian and Ubuntu mirrors). No browser automation, and a daily limit on runs (10 per 24
-            hours by default).
+            PyPI, GitHub, Debian and Ubuntu mirrors). No browser automation or deep-research reports, and a daily limit on
+            runs (10 per 24 hours by default).
           </li>
         </ul>
         <p>
@@ -107,21 +112,45 @@ export function DocsPage() {
           When you press Run, a durable run starts. The agent works one step at a time, reads each result,
           and chooses the next step, up to 12 steps per run. Every step is recorded so you can review exactly what
           happened. Progress is saved as it goes, so a run picks up where it left off if the server
-          restarts.
+          restarts. Simple requests — Discord actions and plain web searches — often skip the AI entirely and are
+          planned instantly.
         </p>
         <p>
           Besides Discord actions, the agent can search the web, make HTTP requests and run shell commands in an
           isolated sandbox that exists only for that request and is removed when the run ends. On the Trial plan the
-          sandbox has open internet access and commands can run for up to 120 seconds, and the agent can also open
-          pages in a headless browser.
+          sandbox has open internet access and commands can run for up to 120 seconds, the agent can open pages in a
+          headless browser, and it can hand a research question to a deep-research service that returns a cited report
+          in a single step. On larger jobs it can also split read-only research across helper agents that report back
+          one summary.
+        </p>
+
+        <h2 id="connected-apps">Connected apps</h2>
+        <p>
+          In Settings you can connect your own accounts — Gmail, Google Calendar, Google Drive, Notion, GitHub, Slack and
+          hundreds more — and the agent can read and act in them during a run, always on your account and never anyone
+          else's. Trial plans can connect the whole catalogue; Free plans are limited to Gmail, Google Calendar, Google
+          Drive and Notion.
+        </p>
+        <p>
+          Anything that changes an app asks for your approval first, except plainly read-only lookups like listing or
+          searching. Connect and disconnect apps any time in Settings.
+        </p>
+
+        <h2 id="schedules">Scheduled runs</h2>
+        <p>
+          Type a cadence into the goal box — "every day at 9am: check the #announcements channel for questions" or
+          "every friday at 5pm: email me a summary of this week's signups" — and the Console saves it as a schedule
+          instead of running once. Due schedules fire automatically and appear in your task history like any other run,
+          subject to the same plan limits. You can have up to 20 schedules and manage them in the Console.
         </p>
 
         <h2 id="safety">Safety</h2>
         <ul>
           <li>
             <b>You approve the risky steps.</b> Deleting channels or roles, kicking, banning or unbanning members,
-            adding or removing a member's role, changing role or channel permissions, and every HTTP request (even a
-            read) all pause until you approve them.
+            adding or removing a member's role, changing role or channel permissions, every HTTP request (even a
+            read), and any connected-app action that changes something (sending email, creating events, editing
+            documents) all pause until you approve them.
           </li>
           <li>
             <b>Your server only.</b> The Discord tools only act on the server you linked with /link, and their inputs are

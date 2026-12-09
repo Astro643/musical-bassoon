@@ -23,11 +23,14 @@ export function AboutPage() {
       <div class="prose">
         <h2>Why it exists</h2>
         <p>
-          Most Discord bots do one simple thing at a time: you run a command and get a response. I wanted something that
-          could do agentic tasks and Discord actions in the same request, so you can describe a goal in plain language and
-          have it planned, researched and carried out.
+          Most Discord bots do one simple thing at a time: you run a command and get a response. I wanted agents that
+          can take a goal end to end — research it on the web, work through your connected apps, run code in a sandbox,
+          and carry out Discord actions — all described in plain language.
         </p>
-        <p>Controller is that. An agent works out the plan, and the Discord side is carried out for you.</p>
+        <p>
+          Controller is that. An agent works out the plan, and a durable run carries it out step by step while you watch
+          and approve the risky parts.
+        </p>
 
         <h2>Safety comes first</h2>
         <p>
@@ -37,7 +40,7 @@ export function AboutPage() {
         <ul>
           <li>
             <b>You approve the risky steps.</b> Deleting channels or roles, kicking or banning members, changing
-            permissions and any HTTP request pause until you approve them.
+            permissions, every HTTP request and any connected-app write pause until you approve them.
           </li>
           <li>
             <b>Checked and capped.</b> Discord inputs are validated before they are sent, the tools only act on the one
@@ -55,7 +58,7 @@ export function AboutPage() {
         <h2>What’s next</h2>
         <p>
           Controller is live. The focus now is reliability — making the agent safer and more predictable — and growing
-          the catalogue of actions it can take.
+          what it can reach: more connected apps, sharper research, and scheduled work that runs while you sleep.
         </p>
       </div>
     </Layout>
